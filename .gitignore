@@ -12,3 +12,5 @@ dist/
 *.bak
 .vscode/
 .idea/
+.env
+.env.*

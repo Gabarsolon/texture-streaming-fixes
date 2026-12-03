@@ -1,0 +1,80 @@
+Onimusha Texture Budget Fix 0.3.0-test.2
+Experimental NPC/model and pagoda test
+
+Adds an independent meshlet-overcommit option for malformed pagoda geometry.
+All model controls start off on a fresh install. Existing texture and model
+settings are kept on upgrade; the new meshlet option starts off.
+
+INSTALL
+Close the game. Replace reframework/autorun/onimusha_texture_fix.lua with the
+copy in this archive. Keep your existing REFramework nightly and settings.
+Keep only one copy of the script. If installed, remove the separate local
+onimusha_streaming_test.lua helper so two scripts do not control the same flags.
+
+COMPARE THE SAME NPC / OBJECT
+Keep your working texture settings, render resolution, and other settings fixed.
+For the reported 4 GB setup: resolution limit 3, textures High, texture budget
+1500 MiB. These are the reporter's settings, not a recommendation for every GPU.
+Leave Enabled and Fix blurry textures (limit) on. Leave Set exactly off.
+
+1. Open Texture budget fix -> Experimental NPC/model test (Insert).
+   Leave all model options off. Visit the affected location, wait at least ten
+   seconds for loading, and press Save report. Take a screenshot.
+
+2. For malformed pagoda floors or stairs, enable Allow meshlet overcommit
+   (pagoda test). Leave Test mesh budget and Allow mesh overcommit off for this
+   comparison. Wait at least ten seconds. Save report and take a screenshot.
+
+3. For ordinary NPC models, try Test mesh budget at 256 MiB with meshlet
+   overcommit off. A higher game budget is left alone. If that does not help,
+   leave Test mesh budget on and enable Allow mesh overcommit (experimental).
+   Save a report and screenshot at each stage. The reporter found ordinary
+   mesh overcommit fixed NPCs while the mesh budget itself stayed unchanged.
+
+Both overcommit flags can be enabled together if both problems occur. Check
+them separately first. They may increase memory pressure and cause stutter or
+crashes on a real small card. Switch them off if problems occur.
+
+Already loaded geometry may remain after an option is disabled. A clean
+comparison can require reloading the save or restarting with the options off.
+No forced reload is performed. Include any unavailable/failed method status.
+
+SEND BACK
+From reframework/data/: OnimushaTextureReport.txt and the saved stage reports
+(textures-only, mesh-budget, mesh-overcommit, meshlet-overcommit, or combined).
+Also include GPU model and VRAM, game version, REFramework version, map location,
+screenshots of the same NPC/object, and any change in stutter, FPS, or crashes.
+If the game crashes, say which options were on and include reframework.log.
+
+STOP / ROLL BACK
+Untick all model options. The script attempts to restore previous model settings.
+Existing geometry may need a save reload or restart to change. For a clean
+rollback, close the game, replace the Lua file with 0.2.0 from Nexus, then restart.
+Extra model keys in the settings file are ignored by 0.2.0.
+
+VALIDATION
+The issue reporter confirmed ordinary mesh overcommit fixed NPCs on an RTX 2050
+Laptop 4 GB, but not the pagoda. They later identified game version 01.000.001.
+
+Meshlet overcommit repaired the pagoda in a separate local in-game test on an
+RTX 5060 Laptop 8 GB reporting 4 GB (3283 MiB DXGI budget), with REFramework
+nightly and TDB 82. The exact game version was not recorded for that run.
+Screenshots and native counters showed proper geometry with ordinary mesh
+overcommit off; the mesh budget remained 256 MiB and the texture limit stayed 5.
+The main texture-fix script was absent during this two-flag experiment.
+
+The combined 0.3.0-test.2 build passed 22 Lua mock tests and 10 offline reflected
+method checks. After release, the reporter confirmed this build fixed all four
+pagoda floors and other world geometry on their RTX 2050 Laptop 4 GB, with only
+meshlet overcommit enabled among the model options. Their screenshots show
+REFramework v1.5.9.1+696-898a2848. They play at 1080p with DLSS Performance and
+FSR frame generation. With all three model options on, they reported about
+30 minutes of exploration and combat with no crashes; early stutter eased.
+This is one user's short session, not a general stability guarantee.
+
+Simulated 4 GB does not remove physical VRAM and says nothing about stutter or
+crashes on a real 4 GB card. The downloadable ZIP remains unchanged from its
+initial upload; its bundled notes predate the reporter's successful test.
+
+The earlier 0.2.0 texture fix was played on game 1.0.1.0 with REFramework nightly
+01441 on an RTX 5060 Laptop 8 GB reporting 4 GB.

@@ -1,6 +1,8 @@
 # Onimusha: Way of the Sword texture budget fix
 
-A REFramework script for blurry textures on low-VRAM graphics cards. Status: **0.2.0. It sharpened the textures on a test machine where an 8 GB card was made to report 4 GB. It has not been run on a real 4 GB card yet.**
+A REFramework script for blurry textures on low-VRAM graphics cards. Status: **0.3.0-test.2, experimental pre-release. A user confirmed sharper textures, correct NPC models and repaired pagoda geometry on an RTX 2050 Laptop 4 GB, game 01.000.001. Testing is still limited.**
+
+The texture fix in 0.2.0 sharpened textures on an 8 GB card made to report 4 GB. A user subsequently confirmed sharper textures on a real 4 GB laptop GPU, but reported ordinary NPCs and some objects still loading incorrectly, including without the script. Optional model controls address those separate streaming restrictions. All model controls start off by default; existing settings are kept on upgrade.
 
 ## What causes the blur
 
@@ -36,13 +38,31 @@ Sharper textures need more VRAM. In the test the renderer used about 900 MiB mor
 
 Settings are saved in `reframework\data\OnimushaTextureFix.json`. To remove the mod, delete the Lua file.
 
+Close the game before replacing an existing script. Keep only one copy. If you used the separate local `onimusha_streaming_test.lua` helper, remove that helper before using this build so two scripts do not control the same flags.
+
 ## Settings
 
 - **Enabled.** Turns the whole script on or off.
 - **Fix blurry textures (limit).** On by default.
-- **Highest resolution limit allowed.** Default 3. Lower is sharper and uses more VRAM. 3 is the value tested with this version.
+- **Highest resolution limit allowed.** Default 3. Lower is sharper and uses more VRAM. 3 was tested with 0.2.0.
 - **Minimum texture budget (MiB).** The budget is raised to this value if the game's own is lower.
 - **Set exactly (can lower).** For testing only; at a small value everything turns blurry.
+
+## Experimental NPC/model test
+
+Open **Experimental NPC/model test** inside the script panel. All model options are off on a fresh install; the new meshlet option also starts off when upgrading. Keep your working texture settings while comparing them.
+
+- **Test mesh budget.** Raises `StreamingResourceManager.MeshStreamingBudgetSize` to a minimum. Starts at 256 MiB; the slider permits 128-1024 MiB. A higher game budget is left alone. Negative game budgets are also left alone because their meaning has not been verified. This is a starting point for a test, not a value tuned in game.
+- **Allow mesh overcommit (experimental).** Sets `StreamingResourceManager.AllowOverCommitMesh` to true only while the mesh-budget test is on. Try this separately if the budget alone does not help.
+- **Allow meshlet overcommit (pagoda test).** Sets `StreamingResourceManager.AllowOverCommitMeshlet` to true independently of the other model options. Try this for malformed pagoda floors or stairs. It does not require raising the mesh budget or allowing ordinary mesh overcommit.
+
+The issue reporter confirmed ordinary mesh overcommit fixed NPC models on an RTX 2050 Laptop 4 GB, while the mesh budget stayed at 256 MiB. It did not fix the pagoda. A separate local in-game test confirmed meshlet overcommit repaired the pagoda floor with ordinary mesh overcommit off. The reporter then confirmed the released 0.3.0-test.2 fixed all four pagoda floors and other world geometry with only meshlet overcommit enabled among the model options. These observations do not establish stability on every low-VRAM card. This build does not change model LOD settings or call `RenderConfig` getters.
+
+Switching a model option off restores its previous game value if the script still owns the change. Disabling the script or resetting scripts also attempts to restore the model changes. Already loaded geometry can remain resident after overcommit is disabled, so an immediate visual comparison may require reloading the save or restarting. If a method is missing or fails, the panel reports that status. Restart the game to clear all in-memory changes, especially after a crash or a failed restoration.
+
+Mesh changes can increase VRAM demand and cause stutter or crashes on a small card. The texture budget's reserve below does not cap mesh demand or guarantee free VRAM with overcommit enabled.
+
+See [TESTING.txt](TESTING.txt) for the comparison steps, report files, and rollback instructions.
 
 ## VRAM safety cap
 
@@ -50,7 +70,9 @@ The script does not push the texture **budget** closer than 1536 MiB to the VRAM
 
 ## Reporting a problem
 
-Press **Save report**. It writes `reframework\data\OnimushaTextureReport.txt`. Send that file with your card, your Texture Quality preset and what you see.
+Press **Save report**. It writes `reframework\data\OnimushaTextureReport.txt` and a copy for the current test stage: `OnimushaTextureReport-textures-only.txt`, `OnimushaTextureReport-mesh-budget.txt`, `OnimushaTextureReport-mesh-overcommit.txt`, or `OnimushaTextureReport-meshlet-overcommit.txt`. Combined stages add `-meshlet-overcommit` to the mesh-budget or mesh-overcommit filename. Each stage's file is overwritten when saved again; reports from the other stages are retained.
+
+Reports include mesh budget and usage, overcommit and VRAM-guard flags, loading and failed-mesh counters, and the script's write status. Unavailable values are shown as `n/a`. Send the stage reports with your GPU model, game version, settings, map location, and screenshots of the same affected NPC or object.
 
 ## If something goes wrong
 
@@ -60,4 +82,14 @@ Press **Save report**. It writes `reframework\data\OnimushaTextureReport.txt`. S
 
 ## Tested on
 
-RTX 5060 Laptop (8 GB), game 1.0.1.0, REFramework nightly 01441. The 4 GB case was simulated by changing what DXGI reports to the game; no memory was actually taken away.
+The older texture fix (0.2.0): RTX 5060 Laptop (8 GB), game 1.0.1.0, REFramework nightly 01441. The 4 GB case in that session was simulated by changing what DXGI reports to the game; no memory was actually taken away.
+
+Pagoda experiment: RTX 5060 Laptop 8 GB reporting 3964 MiB dedicated VRAM and a 3283 MiB DXGI budget, REFramework nightly, TDB 82; the exact game version was not recorded for this run. With a separate two-flag test script, ordinary mesh overcommit alone left the floor broken at 1.125 MiB streamed meshes. Meshlet overcommit with ordinary mesh overcommit off repaired the floor as streamed meshes rose to about 64.75 MiB. The mesh budget stayed at 256 MiB and the texture resolution limit stayed at 5. The main texture-fix script was absent for this comparison. Screenshots, native counters, and the player's confirmation support this result. This simulation does not establish stutter or crash behavior on a physical 4 GB card.
+
+0.3.0-test.2 combined script: 22 Lua 5.4 mock tests and 10 offline reflected-method signature checks passed, including independent meshlet control, restoration, unchanged default texture behavior, game-value changes, missing APIs, failed calls, config migration, and stage reports.
+
+After release, [the reporter tested 0.3.0-test.2](https://github.com/Gabarsolon/texture-streaming-fixes/issues/2#issuecomment-7390276805) on an RTX 2050 Laptop 4 GB, game 01.000.001, REFramework v1.5.9.1+696-898a2848 as shown in their screenshots, at 1080p with DLSS Performance and FSR frame generation. Meshlet overcommit alone fixed all four pagoda floors and other world geometry, including after walking back from another location. Their report confirms mesh budget 256 MiB, ordinary mesh overcommit off and meshlet overcommit on. They also reported about 30 minutes of exploration and combat with all three model options enabled, no crashes, and initial stutter that eased during play. This is one user's short session, not a general stability or performance guarantee.
+
+The downloadable 0.3.0-test.2 ZIP is unchanged from its initial upload. Its bundled validation notes describe the evidence available at that time; this page and the release notes include the subsequent user test.
+
+Run the mock checks with Python and `lupa`: `python -m unittest discover -s onimusha/tests -v` from the repository root.
