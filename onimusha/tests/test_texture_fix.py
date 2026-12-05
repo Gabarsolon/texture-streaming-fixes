@@ -21,6 +21,7 @@ state = {
         UsableVRAMSize=100*1048576, UsedVRAMSize=80*1048576,
         VramBudgetLimitResolution=5, UsedTextureCount=697,
         StreamingBufferMarginSize=16*1048576, RegisteredStreamingTextureCount=2000,
+        ExpirationEnable=false,
     },
     ['via.render.StreamingResourceManager'] = {
         MeshStreamingBudgetSize=128*1048576, UsedMeshStreamingSize=64*1048576,
@@ -29,7 +30,10 @@ state = {
         LoadFailedMeshCount=0,
     },
     ['via.render.Renderer'] = { VramSize64=3283*1048576, UsedVramSize64=3700*1048576 },
+    ['via.render.LightRenderer'] = { UsedShadowMapSize=200*1048576 },
+    ['via.clr.VM'] = { GlobalRootCount=5000 },
 }
+extra_reads = 0
 missing_methods = {}
 failed_calls = {}
 missing_singletons = {}
@@ -48,9 +52,19 @@ sdk = {
         return {name=name, get_method=function(_, method)
             if missing_methods[method] then return nil end
             local property = method:sub(5)
-            if state[name] and state[name][property] ~= nil then return {} end
+            if state[name] and state[name][property] ~= nil then
+                return { call=function() extra_reads=extra_reads+1; return state[name][property] end }
+            end
             return nil
         end}
+    end,
+    get_managed_singleton=function(name)
+        assert(name=='app.GraphicsManager')
+        return { call=function(_, method)
+            extra_reads=extra_reads+1
+            if method=='get_AvailableVramSize' then return 3000*1048576 end
+            error('mock: no '..method)
+        end }
     end,
     get_native_singleton=function(name)
         if missing_singletons[name] then return nil end
@@ -449,14 +463,52 @@ class ScriptTests(unittest.TestCase):
         text = self.report()
         self.assertIn('peak use above VRAM (MiB): 1232', text)
         self.assertIn("game's own texture budget (MiB): 100", text)
-        self.assertIn('10, 1.0, 1000, 4600, 1232, 80, 1500, 64, 697, 3, E----', text)
+        self.assertIn('10, 1.0, 1000, 4600, 1232, 80, 1500, 64, 697, 3, E-----, ?, ?, ?', text)
         self.assertIn('get_LoadedTextureCount = n/a', text)
 
     def test_history_is_bounded(self):
         self.start()
         self.run_seconds(2000)
-        rows = [line for line in self.report().splitlines() if line.endswith('E----')]
+        rows = [line for line in self.report().splitlines() if line.endswith('E-----, ?, ?, ?')]
         self.assertEqual(len(rows), 180)
+
+    def test_texture_release_is_off_by_default_then_restores(self):
+        self.start()
+        self.frame()
+        self.assertFalse(self.g.state[SM]['ExpirationEnable'])
+        for action in ('untick', 'disable', 'reset'):
+            with self.subTest(action=action):
+                self.start(release_textures=True)
+                self.frame()
+                self.assertTrue(self.g.state[SM]['ExpirationEnable'])
+                if action == 'reset':
+                    self.g.reset()
+                else:
+                    label = 'Enabled' if action == 'disable' else 'Release unused textures (experimental)'
+                    self.change(**{label: False})
+                    self.frame()
+                self.assertFalse(self.g.state[SM]['ExpirationEnable'])
+
+    def test_extra_counters_are_not_read_unless_ticked(self):
+        self.start()
+        self.run_seconds(25)
+        self.report()
+        self.assertEqual(self.g.extra_reads, 0)
+
+    def test_extra_counters_in_report_and_history(self):
+        self.start(floor_mb=1500, extra_counters=True)
+        self.vram(4600)
+        self.run_seconds(25)
+        text = self.report()
+        self.assertIn('E-----, 3000, 200, 5000', text)
+        self.assertIn('clr.VM  get_GlobalRootCount = 5000', text.replace('via.', ''))
+        self.assertIn('get_AvailableVramSizeAverage = n/a', text)
+
+    def test_report_names_keep_option_runs_apart(self):
+        self.start(auto_budget=True, release_textures=True)
+        self.frame()
+        self.report()
+        self.assertIn('OnimushaTextureReport-textures-only-auto-budget-texture-release.txt', list(self.g.files.keys()))
 
 
 if __name__ == '__main__':

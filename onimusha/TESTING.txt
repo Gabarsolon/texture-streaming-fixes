@@ -1,17 +1,19 @@
-Onimusha Texture Budget Fix 0.4.0-test.1
-Experimental automatic texture budget and longer reports
+Onimusha Texture Budget Fix 0.4.0-test.2
+Experimental texture release option and extra report counters
 
-NOT PLAYED. This build passed offline mock tests only. The new report reads
-counters the earlier builds did not read; if the game closes when you press
-Save report, say so and go back to 0.3.0-test.2.
+NOT PLAYED. This build passed offline mock tests only. The new counters and the
+release option have not been used in game. If the game closes, untick both new
+options or go back to 0.4.0-test.1.
 
 TEST FOR FPS DROPPING OVER TIME
-1. Keep your usual settings. Leave Automatic texture budget off. Play the open
-   world until FPS has dropped, then press Save report. Rename the file
-   reframework/data/OnimushaTextureReport.txt so it is not overwritten.
-2. Restart the game. Tick Automatic texture budget (experimental). Play the
-   same route for about as long. Press Save report again.
-3. Send both files, and say whether FPS dropped and textures looked worse.
+Use the same route and about the same playing time, restarting before each run.
+Wait until the laptop has cooled between runs.
+1. Tick Record extra counters (experimental). Keep Automatic texture budget as
+   you normally use it. Play until FPS has dropped, then press Save report.
+2. Same, but also tick Release unused textures (experimental). Press Save report.
+3. Send both reports from reframework/data/. The names differ:
+   ...-auto-budget and ...-texture-release show which options were on.
+   Say whether FPS differed and whether textures popped in or looked worse.
 
 --- Notes carried over from 0.3.0-test.2 follow. ---
 

@@ -1,4 +1,4 @@
--- Onimusha: Way of the Sword - texture budget fix 0.4.0-test.1
+-- Onimusha: Way of the Sword - texture budget fix 0.4.0-test.2
 --
 -- Two settings of the game's texture streamer (via.render.StreamingManager) are held:
 --
@@ -12,6 +12,9 @@
 -- your VRAM plus an allowance, the texture budget is lowered in steps, and raised again
 -- when there is room.
 --
+-- Two more options, both off by default: turn on the streamer's time-based texture release
+-- (StreamingManager.ExpirationEnable), and record extra counters in the report.
+--
 -- Optional model controls: raise the mesh budget, allow mesh overcommit, or
 -- independently allow meshlet overcommit. All are off by default.
 -- Only values still owned by this script are restored when the experiment stops.
@@ -20,7 +23,7 @@
 -- Settings: reframework/data/OnimushaTextureFix.json
 -- Report:   reframework/data/OnimushaTextureReport.txt
 
-local VERSION = "0.4.0-test.1"
+local VERSION = "0.4.0-test.2"
 local CONFIG = "OnimushaTextureFix.json"
 local REPORT = "OnimushaTextureReport.txt"
 local MIB = 1048576
@@ -40,6 +43,7 @@ local cfg = {
     enabled = true, floor_mb = 2048, exact = false, res_fix = true, res_max = 3,
     mesh_test = false, mesh_floor_mb = 256, mesh_overcommit = false,
     meshlet_overcommit = false, auto_budget = false, auto_over_mb = 600,
+    release_textures = false, extra_counters = false,
 }
 do
     local ok, loaded = pcall(json.load_file, CONFIG)
@@ -54,6 +58,8 @@ do
         if type(loaded.mesh_overcommit) == "boolean" then cfg.mesh_overcommit = loaded.mesh_overcommit end
         if type(loaded.meshlet_overcommit) == "boolean" then cfg.meshlet_overcommit = loaded.meshlet_overcommit end
         if type(loaded.auto_budget) == "boolean" then cfg.auto_budget = loaded.auto_budget end
+        if type(loaded.release_textures) == "boolean" then cfg.release_textures = loaded.release_textures end
+        if type(loaded.extra_counters) == "boolean" then cfg.extra_counters = loaded.extra_counters end
         if type(loaded.auto_over_mb) == "number" then cfg.auto_over_mb = math.max(0, math.min(2048, math.floor(loaded.auto_over_mb))) end
     end
 end
@@ -91,20 +97,22 @@ end
 local mesh_budget = { writes = 0, status = "Off" }
 local mesh_overcommit = { writes = 0, status = "Off" }
 local meshlet_overcommit = { writes = 0, status = "Off" }
+local texture_release = { writes = 0, status = "Off" }
 
-local function mesh_call(method, ...)
-    local c = resolve(SRM)
-    if not (c.td and c.inst) then return false, "Mesh manager unavailable" end
+local function mesh_call(owner, method, ...)
+    local c = resolve(owner)
+    if not (c.td and c.inst) then return false, owner == SRM and "Mesh manager unavailable" or "Texture manager unavailable" end
     local ok, md = pcall(function() return c.td:get_method(method) end)
     if not ok or not md then return false, method .. " unavailable" end
-    return call(SRM, method, ...)
+    return call(owner, method, ...)
 end
 
 -- Track the last game value separately, so stopping the test does not leave a raised
 -- mesh budget or overcommit behind. New game writes take ownership back from us.
-local function hold_mesh_property(state, property, active, request)
+local function hold_mesh_property(state, property, active, request, owner)
+    owner = owner or SRM
     if not active and state.written == nil then state.status = "Off"; return end
-    local ok, cur = mesh_call("get_" .. property)
+    local ok, cur = mesh_call(owner, "get_" .. property)
     if not ok or type(cur) ~= type(request) then
         state.status = ok and "Unexpected value type" or tostring(cur)
         return
@@ -121,7 +129,7 @@ local function hold_mesh_property(state, property, active, request)
         want = type(request) == "number" and math.max(state.game, request) or request
     end
     if cur ~= want then
-        local applied, err = mesh_call("set_" .. property, want)
+        local applied, err = mesh_call(owner, "set_" .. property, want)
         if not applied then state.status = tostring(err); return end
         state.written = (want ~= state.game) and want or nil
         state.writes = state.writes + 1
@@ -133,6 +141,7 @@ local function hold_mesh(enabled)
     hold_mesh_property(mesh_budget, "MeshStreamingBudgetSize", enabled and cfg.mesh_test, cfg.mesh_floor_mb * MIB)
     hold_mesh_property(mesh_overcommit, "AllowOverCommitMesh", enabled and cfg.mesh_test and cfg.mesh_overcommit, true)
     hold_mesh_property(meshlet_overcommit, "AllowOverCommitMeshlet", enabled and cfg.meshlet_overcommit, true)
+    hold_mesh_property(texture_release, "ExpirationEnable", enabled and cfg.release_textures, true, SM)
 end
 
 -- RenderConfig is left out on purpose: reading it caused access violations in the game.
@@ -153,12 +162,39 @@ local diag_list = {
     { SM, "get_ReleaseCountPerFrame" }, { SM, "get_ForceReleaseCountPerFrame" }, { SM, "get_RetryRequestCount" },
 }
 
+-- Extra counters. They are only read while "Record extra counters" is ticked, because
+-- reading some game values has crashed the game before (see RenderConfig above).
+local LIGHT = "via.render.LightRenderer"
+local VM = "via.clr.VM"
+local GRAPHICS = "app.GraphicsManager"
+local extra_list = {
+    { GRAPHICS, "get_VramSize" }, { GRAPHICS, "get_AvailableVramSize" }, { GRAPHICS, "get_AvailableVramSizeAverage" },
+    { LIGHT, "get_UseShadowMapBudget" }, { LIGHT, "get_ShadowMapBudgetSize" },
+    { LIGHT, "get_ShadowMapVRAMGuardSize" }, { LIGHT, "get_UsedShadowMapSize" },
+    { VM, "get_GlobalRootCount" }, { VM, "get_CyclicRootCount" }, { VM, "get_CompactionCount" },
+    { VM, "get_CompactionTotalSize" }, { VM, "get_FinalizeCount" },
+}
+
+-- app.GraphicsManager is a game object; the others are static engine methods.
+local function extra_value(owner, method)
+    local ok, v = pcall(function()
+        if owner == GRAPHICS then return sdk.get_managed_singleton(owner):call(method) end
+        return sdk.find_type_definition(owner):get_method(method):call(nil)
+    end)
+    if ok and (type(v) == "number" or type(v) == "boolean") then return v end
+    return nil
+end
+
 local diag_rows = {}
 local function read_diag()
     diag_rows = {}
     for _, e in ipairs(diag_list) do
         local v = scalar(e[1], e[2])
         diag_rows[#diag_rows + 1] = { e[1]:gsub("^via%.render%.", ""), e[2], v }
+    end
+    if not cfg.extra_counters then return end
+    for _, e in ipairs(extra_list) do
+        diag_rows[#diag_rows + 1] = { e[1]:gsub("^via%.render%.", ""), e[2], extra_value(e[1], e[2]) }
     end
 end
 
@@ -182,6 +218,12 @@ local function record(now)
     local over = (total and used) and used - total or nil
     if used then peak_used = math.max(peak_used or used, used) end
     if over then peak_over = math.max(peak_over or over, over) end
+    local free, shadow, roots
+    if cfg.extra_counters then
+        free = extra_value(GRAPHICS, "get_AvailableVramSize")
+        shadow = extra_value(LIGHT, "get_UsedShadowMapSize")
+        roots = extra_value(VM, "get_GlobalRootCount")
+    end
     history[#history + 1] = table.concat({
         string.format("%.0f", now - started),
         string.format("%.1f", frames / span),
@@ -192,7 +234,9 @@ local function record(now)
         tostring(num(SM, "get_UsedTextureCount")),
         tostring(num(SM, "get_VramBudgetLimitResolution")),
         (cfg.enabled and "E" or "-") .. (cfg.auto_budget and "A" or "-") .. (cfg.mesh_test and "M" or "-")
-            .. (cfg.mesh_overcommit and "O" or "-") .. (cfg.meshlet_overcommit and "L" or "-"),
+            .. (cfg.mesh_overcommit and "O" or "-") .. (cfg.meshlet_overcommit and "L" or "-")
+            .. (cfg.release_textures and "R" or "-"),
+        to_mib(free), to_mib(shadow), tostring(roots or "?"),
     }, ", ")
     if #history > HISTORY_ROWS then table.remove(history, 1) end
     frames, worst, sample_t = 0, 0, now
@@ -213,6 +257,9 @@ local function save_report()
         "automatic budget: " .. tostring(cfg.auto_budget) .. " auto_over_mb=" .. cfg.auto_over_mb
             .. "; " .. budget.status .. "; write calls=" .. budget.writes,
         "game's own texture budget (MiB): " .. to_mib(budget.game),
+        "release unused textures: " .. tostring(cfg.release_textures) .. "; " .. texture_release.status
+            .. "; write calls=" .. texture_release.writes .. "; game's value: " .. tostring(texture_release.game),
+        "extra counters: " .. tostring(cfg.extra_counters),
         "game's own resolution limit: " .. tostring(res_game),
         "game's mesh budget: " .. tostring(mesh_budget.game),
         "game's mesh overcommit: " .. tostring(mesh_overcommit.game),
@@ -235,8 +282,8 @@ local function save_report()
     lines[#lines + 1] = string.format("script running for %.0f s", os.clock() - started)
     lines[#lines + 1] = ""
     lines[#lines + 1] = "history, one row per " .. HISTORY_SECONDS .. " s, sizes in MiB"
-    lines[#lines + 1] = "flags: E enabled, A automatic budget, M mesh budget test, O mesh overcommit, L meshlet overcommit"
-    lines[#lines + 1] = "seconds, fps, worst_frame_ms, renderer_use, above_vram, texture_use, texture_budget, mesh_use, textures, res_limit, flags"
+    lines[#lines + 1] = "flags: E enabled, A automatic budget, M mesh budget test, O mesh overcommit, L meshlet overcommit, R release unused textures"
+    lines[#lines + 1] = "seconds, fps, worst_frame_ms, renderer_use, above_vram, texture_use, texture_budget, mesh_use, textures, res_limit, flags, game_available_vram, shadow_use, vm_global_roots"
     for _, row in ipairs(history) do lines[#lines + 1] = row end
     local f = io.open(REPORT, "w")
     if f then
@@ -248,6 +295,8 @@ local function save_report()
         if cfg.enabled and cfg.meshlet_overcommit then
             stage = stage == "textures-only" and "meshlet-overcommit" or stage .. "-meshlet-overcommit"
         end
+        if cfg.enabled and cfg.auto_budget then stage = stage .. "-auto-budget" end
+        if cfg.enabled and cfg.release_textures then stage = stage .. "-texture-release" end
         local stage_file = "OnimushaTextureReport-" .. stage .. ".txt"
         local sf = io.open(stage_file, "w")
         if sf then
@@ -439,6 +488,15 @@ re.on_draw_ui(function()
         if cv then cfg.auto_over_mb = ov; save() end
         imgui.text("Lower frees more memory. Default 600.")
         imgui.text("Automatic budget:  " .. budget.status)
+        imgui.separator()
+
+        local ct, tv = imgui.checkbox("Release unused textures (experimental)", cfg.release_textures)
+        if ct then cfg.release_textures = tv; save() end
+        imgui.text("Turns on a release setting the game leaves off. Effect unknown; may cause pop-in.")
+        imgui.text("Release:  " .. texture_release.status)
+        local ce, ev2 = imgui.checkbox("Record extra counters (experimental)", cfg.extra_counters)
+        if ce then cfg.extra_counters = ev2; save() end
+        imgui.text("More data in reports. Untick if the game closes.")
         imgui.separator()
 
         imgui.text("Resolution limit now:  " .. tostring(shown.res))

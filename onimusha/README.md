@@ -54,6 +54,13 @@ A user reported FPS falling the longer they played the open world. In reports fr
 
 **Automatic texture budget (experimental)** is off by default. Every 5 seconds it compares the renderer's use with your VRAM plus an allowance (default 600 MiB). Above it, the texture budget goes down 128 MiB, to no less than 768 MiB. When use is 256 MiB or more under the allowance, the budget goes back up, to no more than **Minimum texture budget** after the safety cap. While it is on, that setting is a maximum, and a higher budget of the game's own is lowered to it. Textures may get less sharp. Switching it off returns to the normal behaviour.
 
+## Release option and extra counters (0.4.0-test.2, not played)
+
+In the same user's reports, automatic budget on gave a small gain, about 33 to 37 frames per second late in a session without generated frames, but the frame rate still fell while memory use stayed about level. The runs were not controlled, and no cause is confirmed.
+
+- **Release unused textures (experimental).** Off by default. Sets `StreamingManager.ExpirationEnable` to true; their reports show the game has it false. What it does is inferred from the name. It may do nothing or cause pop-in. Switching it off restores the game's value.
+- **Record extra counters (experimental).** Off by default. Adds the game's own available-VRAM figures, shadow map budget and use, and script engine counters to reports. These have not been read in game. Untick it if the game closes.
+
 ## Experimental NPC/model test
 
 Open **Experimental NPC/model test** inside the script panel. All model options are off on a fresh install; the new meshlet option also starts off when upgrading. Keep your working texture settings while comparing them.
