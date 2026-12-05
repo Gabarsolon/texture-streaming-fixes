@@ -380,6 +380,84 @@ class ScriptTests(unittest.TestCase):
         self.report()
         self.assertIn('Could not write the report file', list(self.g.ui_text.values()))
 
+    def run_seconds(self, seconds):
+        for _ in range(seconds):
+            self.g.mock_clock += 1
+            self.g.frame()
+
+    def budget(self):
+        return self.g.state[SM]['UsableVRAMSize'] / MIB
+
+    def vram(self, used):
+        renderer = self.g.state['via.render.Renderer']
+        renderer['VramSize64'], renderer['UsedVramSize64'] = 3368 * MIB, used * MIB
+
+    def test_auto_budget_off_by_default(self):
+        self.start(floor_mb=1500)
+        self.vram(4600)
+        self.run_seconds(60)
+        self.assertEqual(self.budget(), 1500)
+
+    def test_auto_budget_steps_down_to_minimum_and_back(self):
+        self.start(floor_mb=1500, auto_budget=True)
+        self.vram(4600)
+        self.run_seconds(1)
+        self.assertEqual(self.budget(), 1500)
+        self.run_seconds(5)
+        self.assertEqual(self.budget(), 1372)
+        self.run_seconds(100)
+        self.assertEqual(self.budget(), 768)
+        self.vram(3368 + 500)  # inside the gap: hold
+        self.run_seconds(30)
+        self.assertEqual(self.budget(), 768)
+        self.vram(3500)
+        self.run_seconds(100)
+        self.assertEqual(self.budget(), 1500)
+
+    def test_auto_budget_restores_game_value(self):
+        for action in ('disable', 'reset'):
+            with self.subTest(action=action):
+                self.start(floor_mb=1500, auto_budget=True)
+                self.vram(4600)
+                self.run_seconds(20)
+                if action == 'disable':
+                    self.change(**{'Enabled': False})
+                    self.run_seconds(1)
+                else:
+                    self.g.reset()
+                self.assertEqual(self.budget(), 100)
+
+    def test_auto_budget_switched_off_returns_to_minimum_setting(self):
+        self.start(floor_mb=1500, auto_budget=True)
+        self.vram(4600)
+        self.run_seconds(40)
+        self.change(**{'Automatic texture budget (experimental)': False})
+        self.run_seconds(1)
+        self.assertEqual(self.budget(), 1500)
+
+    def test_auto_budget_without_vram_numbers_keeps_normal_behavior(self):
+        self.start(floor_mb=1500, auto_budget=True)
+        self.g.failed_calls['get_UsedVramSize64'] = True
+        self.run_seconds(20)
+        self.assertEqual(self.budget(), 1500)
+        self.assertIn('VRAM use unavailable', self.report())
+
+    def test_report_has_history_and_peaks(self):
+        self.start(floor_mb=1500)
+        self.vram(4600)
+        self.run_seconds(25)
+        text = self.report()
+        self.assertIn('peak use above VRAM (MiB): 1232', text)
+        self.assertIn("game's own texture budget (MiB): 100", text)
+        self.assertIn('10, 1.0, 1000, 4600, 1232, 80, 1500, 64, 697, 3, E----', text)
+        self.assertIn('get_LoadedTextureCount = n/a', text)
+
+    def test_history_is_bounded(self):
+        self.start()
+        self.run_seconds(2000)
+        rows = [line for line in self.report().splitlines() if line.endswith('E----')]
+        self.assertEqual(len(rows), 180)
+
 
 if __name__ == '__main__':
     unittest.main()

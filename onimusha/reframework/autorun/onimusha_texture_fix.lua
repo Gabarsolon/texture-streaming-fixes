@@ -1,4 +1,4 @@
--- Onimusha: Way of the Sword - texture budget fix 0.3.0-test.2
+-- Onimusha: Way of the Sword - texture budget fix 0.4.0-test.1
 --
 -- Two settings of the game's texture streamer (via.render.StreamingManager) are held:
 --
@@ -8,6 +8,10 @@
 --  * UsableVRAMSize, the texture budget. It is raised to your minimum when the game's own
 --    value is lower. This alone did not fix the blur on low-VRAM cards.
 --
+-- Optional automatic texture budget (off by default): while the renderer uses more than
+-- your VRAM plus an allowance, the texture budget is lowered in steps, and raised again
+-- when there is room.
+--
 -- Optional model controls: raise the mesh budget, allow mesh overcommit, or
 -- independently allow meshlet overcommit. All are off by default.
 -- Only values still owned by this script are restored when the experiment stops.
@@ -16,11 +20,17 @@
 -- Settings: reframework/data/OnimushaTextureFix.json
 -- Report:   reframework/data/OnimushaTextureReport.txt
 
-local VERSION = "0.3.0-test.2"
+local VERSION = "0.4.0-test.1"
 local CONFIG = "OnimushaTextureFix.json"
 local REPORT = "OnimushaTextureReport.txt"
 local MIB = 1048576
 local RESERVE_MIB = 1536 -- never push the budget closer than this to the VRAM the renderer reports
+local AUTO_MIN_MIB = 768 -- the automatic budget does not go below this
+local AUTO_STEP_MIB = 128
+local AUTO_GAP_MIB = 256 -- raise again only when this far under the allowance
+local AUTO_SECONDS = 5
+local HISTORY_SECONDS = 10
+local HISTORY_ROWS = 180 -- 30 minutes
 
 local SM = "via.render.StreamingManager"
 local SRM = "via.render.StreamingResourceManager"
@@ -29,7 +39,7 @@ local RENDERER = "via.render.Renderer"
 local cfg = {
     enabled = true, floor_mb = 2048, exact = false, res_fix = true, res_max = 3,
     mesh_test = false, mesh_floor_mb = 256, mesh_overcommit = false,
-    meshlet_overcommit = false,
+    meshlet_overcommit = false, auto_budget = false, auto_over_mb = 600,
 }
 do
     local ok, loaded = pcall(json.load_file, CONFIG)
@@ -43,6 +53,8 @@ do
         if type(loaded.mesh_floor_mb) == "number" then cfg.mesh_floor_mb = math.max(128, math.min(1024, math.floor(loaded.mesh_floor_mb))) end
         if type(loaded.mesh_overcommit) == "boolean" then cfg.mesh_overcommit = loaded.mesh_overcommit end
         if type(loaded.meshlet_overcommit) == "boolean" then cfg.meshlet_overcommit = loaded.meshlet_overcommit end
+        if type(loaded.auto_budget) == "boolean" then cfg.auto_budget = loaded.auto_budget end
+        if type(loaded.auto_over_mb) == "number" then cfg.auto_over_mb = math.max(0, math.min(2048, math.floor(loaded.auto_over_mb))) end
     end
 end
 local function save() pcall(json.dump_file, CONFIG, cfg) end
@@ -133,6 +145,12 @@ local diag_list = {
     { SRM, "get_MeshStreamingAwareVRAMGuard" },
     { SRM, "get_LoadingMeshCount" }, { SRM, "get_LoadedMeshVRAMSize" }, { SRM, "get_LoadFailedMeshCount" },
     { RENDERER, "get_VramSize64" }, { RENDERER, "get_UsedVramSize64" },
+    { RENDERER, "get_TotalCommitedMemorySize" }, { RENDERER, "get_TotalPlacedMemorySize" },
+    { RENDERER, "get_RealFramesPresentedPerSec" },
+    { SRM, "get_LoadedTextureVRAMSize" }, { SRM, "get_LoadedTextureCount" }, { SRM, "get_LoadingTextureCount" },
+    { SRM, "get_WaitLoadTextureCount" }, { SRM, "get_LoadFailedTextureCount" },
+    { SM, "get_ExpirationEnable" }, { SM, "get_ExpirationFrameCount" }, { SM, "get_ExpirationStartRemainingRatio" },
+    { SM, "get_ReleaseCountPerFrame" }, { SM, "get_ForceReleaseCountPerFrame" }, { SM, "get_RetryRequestCount" },
 }
 
 local diag_rows = {}
@@ -146,6 +164,40 @@ end
 
 local res_game, res_written, res_applied = nil, nil, 0
 
+local budget = { game = nil, written = nil, limit = nil, last_t = nil, writes = 0, status = "Off" }
+local started, history = os.clock(), {}
+local frames, worst, frame_t, sample_t = 0, 0, nil, os.clock()
+local peak_used, peak_over = nil, nil
+
+local function to_mib(v) return v and string.format("%.0f", v / MIB) or "?" end
+
+-- Frame rate is counted from script callbacks, so generated frames are not included.
+local function record(now)
+    if frame_t then worst = math.max(worst, now - frame_t) end
+    frame_t = now
+    frames = frames + 1
+    local span = now - sample_t
+    if span < HISTORY_SECONDS then return end
+    local total, used = num(RENDERER, "get_VramSize64"), num(RENDERER, "get_UsedVramSize64")
+    local over = (total and used) and used - total or nil
+    if used then peak_used = math.max(peak_used or used, used) end
+    if over then peak_over = math.max(peak_over or over, over) end
+    history[#history + 1] = table.concat({
+        string.format("%.0f", now - started),
+        string.format("%.1f", frames / span),
+        string.format("%.0f", worst * 1000),
+        to_mib(used), to_mib(over),
+        to_mib(num(SM, "get_UsedVRAMSize")), to_mib(num(SM, "get_UsableVRAMSize")),
+        to_mib(num(SRM, "get_UsedMeshStreamingSize")),
+        tostring(num(SM, "get_UsedTextureCount")),
+        tostring(num(SM, "get_VramBudgetLimitResolution")),
+        (cfg.enabled and "E" or "-") .. (cfg.auto_budget and "A" or "-") .. (cfg.mesh_test and "M" or "-")
+            .. (cfg.mesh_overcommit and "O" or "-") .. (cfg.meshlet_overcommit and "L" or "-"),
+    }, ", ")
+    if #history > HISTORY_ROWS then table.remove(history, 1) end
+    frames, worst, sample_t = 0, 0, now
+end
+
 local report_msg = ""
 local function save_report()
     read_diag()
@@ -158,6 +210,9 @@ local function save_report()
             .. " mesh_test=" .. tostring(cfg.mesh_test) .. " mesh_floor_mb=" .. cfg.mesh_floor_mb
             .. " mesh_overcommit=" .. tostring(cfg.mesh_overcommit)
             .. " meshlet_overcommit=" .. tostring(cfg.meshlet_overcommit),
+        "automatic budget: " .. tostring(cfg.auto_budget) .. " auto_over_mb=" .. cfg.auto_over_mb
+            .. "; " .. budget.status .. "; write calls=" .. budget.writes,
+        "game's own texture budget (MiB): " .. to_mib(budget.game),
         "game's own resolution limit: " .. tostring(res_game),
         "game's mesh budget: " .. tostring(mesh_budget.game),
         "game's mesh overcommit: " .. tostring(mesh_overcommit.game),
@@ -172,6 +227,17 @@ local function save_report()
         local extra = (type(n) == "number" and n >= 1000000) and string.format("  (%.0f MiB)", n / MIB) or ""
         lines[#lines + 1] = r[1] .. "  " .. r[2] .. " = " .. (n == nil and "n/a" or tostring(n)) .. extra
     end
+    local total, used = num(RENDERER, "get_VramSize64"), num(RENDERER, "get_UsedVramSize64")
+    lines[#lines + 1] = ""
+    lines[#lines + 1] = "use above VRAM now (MiB): " .. to_mib((total and used) and used - total or nil)
+    lines[#lines + 1] = "peak renderer use (MiB): " .. to_mib(peak_used)
+    lines[#lines + 1] = "peak use above VRAM (MiB): " .. to_mib(peak_over)
+    lines[#lines + 1] = string.format("script running for %.0f s", os.clock() - started)
+    lines[#lines + 1] = ""
+    lines[#lines + 1] = "history, one row per " .. HISTORY_SECONDS .. " s, sizes in MiB"
+    lines[#lines + 1] = "flags: E enabled, A automatic budget, M mesh budget test, O mesh overcommit, L meshlet overcommit"
+    lines[#lines + 1] = "seconds, fps, worst_frame_ms, renderer_use, above_vram, texture_use, texture_budget, mesh_use, textures, res_limit, flags"
+    for _, row in ipairs(history) do lines[#lines + 1] = row end
     local f = io.open(REPORT, "w")
     if f then
         f:write(table.concat(lines, "\n") .. "\n")
@@ -200,9 +266,50 @@ local raises, last_raise = 0, ""
 local last_t, shown = 0, {}
 local capped = false
 
-local function hold_budget()
+local function write_budget(cur, want)
+    if not call(SM, "set_UsableVRAMSize", want) then return false end
+    budget.written = want
+    budget.writes = budget.writes + 1
+    return true
+end
+
+-- Gives the game's own value back after the automatic budget has been in control.
+local function release_budget()
+    if budget.limit == nil then return end
+    local cur = num(SM, "get_UsableVRAMSize")
+    if cur and cur == budget.written and budget.game and cur ~= budget.game then
+        if not write_budget(cur, budget.game) then return end
+    end
+    budget.limit, budget.last_t = nil, nil
+end
+
+-- Moves the automatic limit one step at a time, depending on how far the renderer is over.
+local function auto_limit(now, cur, want)
+    local total, used = num(RENDERER, "get_VramSize64"), num(RENDERER, "get_UsedVramSize64")
+    if not (total and total > 0 and used) then
+        budget.status = "VRAM use unavailable"
+        return nil
+    end
+    local least = math.min(AUTO_MIN_MIB * MIB, want)
+    if not budget.limit then budget.limit, budget.last_t = math.max(cur, want), now end
+    if now - budget.last_t >= AUTO_SECONDS then
+        budget.last_t = now
+        local over, allowed = used - total, cfg.auto_over_mb * MIB
+        if over > allowed then
+            budget.limit = math.max(least, budget.limit - AUTO_STEP_MIB * MIB)
+        elseif over < allowed - AUTO_GAP_MIB * MIB then
+            budget.limit = math.min(math.max(want, least), budget.limit + AUTO_STEP_MIB * MIB)
+        end
+    end
+    budget.limit = math.max(least, math.min(budget.limit, math.max(want, least)))
+    budget.status = string.format("Active, limit %.0f MiB", budget.limit / MIB)
+    return budget.limit
+end
+
+local function hold_budget(now)
     local cur = num(SM, "get_UsableVRAMSize")
     if not cur then return end
+    if cur ~= budget.written then budget.game, budget.written = cur, nil end
     local want = math.floor(cfg.floor_mb) * MIB
     -- Safety: keep a reserve free on cards with little VRAM. The game's own value always wins.
     local total = num(RENDERER, "get_VramSize64")
@@ -211,8 +318,20 @@ local function hold_budget()
         local cap = total - RESERVE_MIB * MIB
         if want > cap then want = math.max(cap, cur); capped = true end
     end
-    if (cfg.exact and cur ~= want) or cur < want then
-        if call(SM, "set_UsableVRAMSize", want) then
+    local exact = cfg.exact
+    if cfg.auto_budget then
+        -- The configured minimum (after the reserve) is also the most the automatic limit allows.
+        local ceiling = math.floor(cfg.floor_mb) * MIB
+        if total and total > 0 then ceiling = math.min(ceiling, math.max(total - RESERVE_MIB * MIB, AUTO_MIN_MIB * MIB)) end
+        local limit = auto_limit(now, cur, ceiling)
+        if limit then want, exact = limit, true end
+    else
+        release_budget()
+        budget.status = "Off"
+        cur = num(SM, "get_UsableVRAMSize") or cur
+    end
+    if (exact and cur ~= want) or cur < want then
+        if write_budget(cur, want) and cur < want then
             raises = raises + 1
             last_raise = string.format("%s: %.0f -> %.0f MiB", os.date("%H:%M:%S"), cur / MIB, want / MIB)
         end
@@ -235,11 +354,12 @@ local function hold_resolution()
 end
 
 re.on_frame(function()
-    if cfg.enabled then hold_budget() end
+    local now = os.clock()
+    if cfg.enabled then hold_budget(now) else release_budget(); budget.status = "Off" end
     local res = hold_resolution()
     hold_mesh(cfg.enabled)
+    record(now)
 
-    local now = os.clock()
     if now - last_t < 1.0 then return end
     last_t = now
     shown = {
@@ -257,7 +377,7 @@ re.on_frame(function()
 end)
 
 -- REFramework invokes this before replacing the Lua state on a script reset.
-if re.on_script_reset then re.on_script_reset(function() hold_mesh(false) end) end
+if re.on_script_reset then re.on_script_reset(function() release_budget(); hold_mesh(false) end) end
 
 local function mib(v) return v and string.format("%.0f MiB", v / MIB) or "?" end
 
@@ -309,6 +429,16 @@ re.on_draw_ui(function()
         local c3, ev = imgui.checkbox("Set exactly (can lower)", cfg.exact)
         if c3 then cfg.exact = ev; save() end
         imgui.text("Testing only. Leave off.")
+        imgui.separator()
+
+        local ca, av = imgui.checkbox("Automatic texture budget (experimental)", cfg.auto_budget)
+        if ca then cfg.auto_budget = av; save() end
+        imgui.text("Try if FPS drops the longer you play. Textures may get less sharp.")
+        imgui.text("Allowed use above your VRAM (MiB)")
+        local cv, ov = imgui.slider_int("##autoover", cfg.auto_over_mb, 0, 2048)
+        if cv then cfg.auto_over_mb = ov; save() end
+        imgui.text("Lower frees more memory. Default 600.")
+        imgui.text("Automatic budget:  " .. budget.status)
         imgui.separator()
 
         imgui.text("Resolution limit now:  " .. tostring(shown.res))

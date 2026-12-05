@@ -48,6 +48,12 @@ Close the game before replacing an existing script. Keep only one copy. If you u
 - **Minimum texture budget (MiB).** The budget is raised to this value if the game's own is lower.
 - **Set exactly (can lower).** For testing only; at a small value everything turns blurry.
 
+## Automatic texture budget (0.4.0-test.1, not played)
+
+A user reported FPS falling the longer they played the open world. In reports from that 4 GB card the renderer used about 500-1200 MiB more than the 3368 MiB it reported, texture memory had grown to fill the budget (732 to 1493 MiB), and streamed meshes were about 30 MiB or less. The reports were taken at different places and times and record no frame rate, so **it is not confirmed that this causes the slowdown, or that this option helps.**
+
+**Automatic texture budget (experimental)** is off by default. Every 5 seconds it compares the renderer's use with your VRAM plus an allowance (default 600 MiB). Above it, the texture budget goes down 128 MiB, to no less than 768 MiB. When use is 256 MiB or more under the allowance, the budget goes back up, to no more than **Minimum texture budget** after the safety cap. While it is on, that setting is a maximum, and a higher budget of the game's own is lowered to it. Textures may get less sharp. Switching it off returns to the normal behaviour.
+
 ## Experimental NPC/model test
 
 Open **Experimental NPC/model test** inside the script panel. All model options are off on a fresh install; the new meshlet option also starts off when upgrading. Keep your working texture settings while comparing them.
@@ -71,6 +77,8 @@ The script does not push the texture **budget** closer than 1536 MiB to the VRAM
 ## Reporting a problem
 
 Press **Save report**. It writes `reframework\data\OnimushaTextureReport.txt` and a copy for the current test stage: `OnimushaTextureReport-textures-only.txt`, `OnimushaTextureReport-mesh-budget.txt`, `OnimushaTextureReport-mesh-overcommit.txt`, or `OnimushaTextureReport-meshlet-overcommit.txt`. Combined stages add `-meshlet-overcommit` to the mesh-budget or mesh-overcommit filename. Each stage's file is overwritten when saved again; reports from the other stages are retained.
+
+From 0.4.0-test.1 a report also has a history of the last 30 minutes, one row every 10 seconds: frame rate (without generated frames), longest frame, renderer use, use above VRAM, texture use and budget, mesh use, texture count, resolution limit and which options were on. It also has peak values and more streaming counters. The history is kept in memory only, so press **Save report** while the game is slow and before closing it.
 
 Reports include mesh budget and usage, overcommit and VRAM-guard flags, loading and failed-mesh counters, and the script's write status. Unavailable values are shown as `n/a`. Send the stage reports with your GPU model, game version, settings, map location, and screenshots of the same affected NPC or object.
 
