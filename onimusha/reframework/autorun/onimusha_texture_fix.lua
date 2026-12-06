@@ -1,4 +1,4 @@
--- Onimusha: Way of the Sword - texture budget fix 0.4.0-test.2
+-- Onimusha: Way of the Sword - texture budget fix 0.4.0
 --
 -- Two settings of the game's texture streamer (via.render.StreamingManager) are held:
 --
@@ -8,22 +8,22 @@
 --  * UsableVRAMSize, the texture budget. It is raised to your minimum when the game's own
 --    value is lower. This alone did not fix the blur on low-VRAM cards.
 --
--- Optional automatic texture budget (off by default): while the renderer uses more than
--- your VRAM plus an allowance, the texture budget is lowered in steps, and raised again
--- when there is room.
---
--- Two more options, both off by default: turn on the streamer's time-based texture release
--- (StreamingManager.ExpirationEnable), and record extra counters in the report.
---
--- Optional model controls: raise the mesh budget, allow mesh overcommit, or
--- independently allow meshlet overcommit. All are off by default.
--- Only values still owned by this script are restored when the experiment stops.
+-- On by default:
+--  * Release unused textures: turns on the streamer's time-based texture release
+--    (StreamingManager.ExpirationEnable), which the game leaves off. Without it, frame rate
+--    fell during long sessions on a 4 GB card.
+--  * Mesh overcommit and meshlet overcommit: let model and geometry streaming go over their
+--    budget, which fixed NPC models and pagoda/world geometry on a 4 GB card.
+-- Off by default: automatic texture budget (while the renderer uses more than your VRAM plus
+-- an allowance, the texture budget is lowered in steps and raised again when there is room),
+-- mesh budget test, extra report counters.
+-- Only values still owned by this script are restored when an option is switched off.
 --
 -- Panel: REFramework menu (Insert) -> "Texture budget fix".
 -- Settings: reframework/data/OnimushaTextureFix.json
 -- Report:   reframework/data/OnimushaTextureReport.txt
 
-local VERSION = "0.4.0-test.2"
+local VERSION = "0.4.0"
 local CONFIG = "OnimushaTextureFix.json"
 local REPORT = "OnimushaTextureReport.txt"
 local MIB = 1048576
@@ -41,9 +41,9 @@ local RENDERER = "via.render.Renderer"
 
 local cfg = {
     enabled = true, floor_mb = 2048, exact = false, res_fix = true, res_max = 3,
-    mesh_test = false, mesh_floor_mb = 256, mesh_overcommit = false,
-    meshlet_overcommit = false, auto_budget = false, auto_over_mb = 600,
-    release_textures = false, extra_counters = false,
+    mesh_test = false, mesh_floor_mb = 256, mesh_overcommit = true,
+    meshlet_overcommit = true, auto_budget = false, auto_over_mb = 600,
+    release_textures = true, extra_counters = false,
 }
 do
     local ok, loaded = pcall(json.load_file, CONFIG)
@@ -139,7 +139,7 @@ end
 
 local function hold_mesh(enabled)
     hold_mesh_property(mesh_budget, "MeshStreamingBudgetSize", enabled and cfg.mesh_test, cfg.mesh_floor_mb * MIB)
-    hold_mesh_property(mesh_overcommit, "AllowOverCommitMesh", enabled and cfg.mesh_test and cfg.mesh_overcommit, true)
+    hold_mesh_property(mesh_overcommit, "AllowOverCommitMesh", enabled and cfg.mesh_overcommit, true)
     hold_mesh_property(meshlet_overcommit, "AllowOverCommitMeshlet", enabled and cfg.meshlet_overcommit, true)
     hold_mesh_property(texture_release, "ExpirationEnable", enabled and cfg.release_textures, true, SM)
 end
@@ -291,7 +291,8 @@ local function save_report()
         f:close()
         report_msg = "Saved reframework/data/" .. REPORT .. " (" .. os.date("%H:%M:%S") .. ")"
         local stage = "textures-only"
-        if cfg.enabled and cfg.mesh_test then stage = cfg.mesh_overcommit and "mesh-overcommit" or "mesh-budget" end
+        if cfg.enabled and cfg.mesh_test then stage = cfg.mesh_overcommit and "mesh-overcommit" or "mesh-budget"
+        elseif cfg.enabled and cfg.mesh_overcommit then stage = "mesh-overcommit" end
         if cfg.enabled and cfg.meshlet_overcommit then
             stage = stage == "textures-only" and "meshlet-overcommit" or stage .. "-meshlet-overcommit"
         end
@@ -432,26 +433,26 @@ local function mib(v) return v and string.format("%.0f MiB", v / MIB) or "?" end
 
 re.on_draw_ui(function()
     if imgui.tree_node("Texture budget fix") then
-        imgui.text("Version " .. VERSION .. " - experimental test build")
+        imgui.text("Version " .. VERSION)
         local ch, v = imgui.checkbox("Enabled", cfg.enabled)
         if ch then cfg.enabled = v; save() end
         imgui.separator()
 
-        if imgui.tree_node("Experimental NPC/model test") then
-            imgui.text("Optional model controls. Keep off unless testing a model problem.")
+        if imgui.tree_node("NPC models and geometry") then
+            imgui.text("Model and geometry streaming options.")
             local cm, mt = imgui.checkbox("Test mesh budget", cfg.mesh_test)
             if cm then cfg.mesh_test = mt; save() end
             imgui.text("Minimum mesh budget (MiB)")
             local cb, mb = imgui.slider_int("##meshfloor", cfg.mesh_floor_mb, 128, 1024)
             if cb then cfg.mesh_floor_mb = mb; save() end
-            imgui.text("Start at 256. A higher game budget is left alone.")
-            local co, mo = imgui.checkbox("Allow mesh overcommit (experimental)", cfg.mesh_overcommit)
+            imgui.text("Off by default. Start at 256. A higher game budget is left alone.")
+            local co, mo = imgui.checkbox("Allow mesh overcommit (NPC models)", cfg.mesh_overcommit)
             if co then cfg.mesh_overcommit = mo; save() end
-            imgui.text("Overcommit applies only while Test mesh budget is on.")
-            local cl, ml = imgui.checkbox("Allow meshlet overcommit (pagoda test)", cfg.meshlet_overcommit)
+            imgui.text("Fixed NPC models on a 4 GB card.")
+            local cl, ml = imgui.checkbox("Allow meshlet overcommit (pagoda, world geometry)", cfg.meshlet_overcommit)
             if cl then cfg.meshlet_overcommit = ml; save() end
-            imgui.text("Independent of Test mesh budget and mesh overcommit.")
-            imgui.text("Fixed pagoda geometry in a separate test with simulated 4 GB.")
+            imgui.text("Fixed pagoda floors and world geometry on a 4 GB card.")
+            imgui.text("Both work without Test mesh budget.")
             imgui.text("May cause stutter or crashes on low VRAM. Switch off if needed.")
             imgui.text("Mesh budget:  " .. mib(shown.mesh_budget))
             imgui.text("Meshes use:  " .. mib(shown.mesh_used))
@@ -490,9 +491,9 @@ re.on_draw_ui(function()
         imgui.text("Automatic budget:  " .. budget.status)
         imgui.separator()
 
-        local ct, tv = imgui.checkbox("Release unused textures (experimental)", cfg.release_textures)
+        local ct, tv = imgui.checkbox("Release unused textures", cfg.release_textures)
         if ct then cfg.release_textures = tv; save() end
-        imgui.text("Turns on a release setting the game leaves off. Effect unknown; may cause pop-in.")
+        imgui.text("Turns on a release setting the game leaves off. Stops FPS falling over time.")
         imgui.text("Release:  " .. texture_release.status)
         local ce, ev2 = imgui.checkbox("Record extra counters (experimental)", cfg.extra_counters)
         if ce then cfg.extra_counters = ev2; save() end

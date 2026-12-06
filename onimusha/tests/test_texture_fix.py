@@ -117,7 +117,16 @@ end
 
 
 class ScriptTests(unittest.TestCase):
+    def start_defaults(self, **config):
+        return self.start_raw(**config)
+
     def start(self, **config):
+        # Most tests start from everything off; test_shipped_defaults checks the real defaults.
+        base = dict(mesh_overcommit=False, meshlet_overcommit=False, release_textures=False)
+        base.update(config)
+        return self.start_raw(**base)
+
+    def start_raw(self, **config):
         self.lua = LuaRuntime(unpack_returned_tuples=True)
         self.g = self.lua.globals()
         self.g.initial_config = self.lua.table_from(config)
@@ -161,14 +170,14 @@ class ScriptTests(unittest.TestCase):
 
     def test_meshlet_works_without_mesh_budget_or_mesh_overcommit(self):
         mesh = self.start()
-        self.change(**{'Allow meshlet overcommit (pagoda test)': True})
+        self.change(**{'Allow meshlet overcommit (pagoda, world geometry)': True})
         self.frame()
         self.assertEqual(mesh['MeshStreamingBudgetSize'], 128 * MIB)
         self.assertFalse(mesh['AllowOverCommitMesh'])
         self.assertTrue(mesh['AllowOverCommitMeshlet'])
         self.assertTrue(self.g.saved_config['meshlet_overcommit'])
         self.assertEqual([v['method'] for v in self.mesh_writes()], ['set_AllowOverCommitMeshlet'])
-        self.change(**{'Allow meshlet overcommit (pagoda test)': False})
+        self.change(**{'Allow meshlet overcommit (pagoda, world geometry)': False})
         self.frame()
         self.assertFalse(mesh['AllowOverCommitMeshlet'])
 
@@ -214,7 +223,7 @@ class ScriptTests(unittest.TestCase):
         mesh['AllowOverCommitMeshlet'] = False
         self.frame()
         self.g.failed_calls['set_AllowOverCommitMeshlet'] = True
-        self.change(**{'Allow meshlet overcommit (pagoda test)': False})
+        self.change(**{'Allow meshlet overcommit (pagoda, world geometry)': False})
         self.frame()
         self.assertTrue(mesh['AllowOverCommitMeshlet'])
         self.g.failed_calls['set_AllowOverCommitMeshlet'] = False
@@ -226,13 +235,13 @@ class ScriptTests(unittest.TestCase):
         self.frame()
         baseline = self.report()
         self.assertIn('get_AllowOverCommitMeshlet = false', baseline)
-        self.change(**{'Allow meshlet overcommit (pagoda test)': True})
+        self.change(**{'Allow meshlet overcommit (pagoda, world geometry)': True})
         self.frame()
         meshlet = self.report()
         self.assertIn('get_AllowOverCommitMeshlet = true', meshlet)
         self.assertIn("game's meshlet overcommit: false", meshlet)
         self.assertIn('meshlet overcommit: Active; write calls=1', meshlet)
-        self.change(**{'Test mesh budget': True, 'Allow mesh overcommit (experimental)': True})
+        self.change(**{'Test mesh budget': True, 'Allow mesh overcommit (NPC models)': True})
         self.frame()
         combined = self.report()
         self.assertEqual(self.g.files['OnimushaTextureReport-textures-only.txt'], baseline)
@@ -287,17 +296,15 @@ class ScriptTests(unittest.TestCase):
         self.frame()
         self.assertEqual(mesh['MeshStreamingBudgetSize'], 384 * MIB)
 
-    def test_overcommit_requires_budget_test_and_restores_false(self):
+    def test_overcommit_works_without_budget_test_and_restores_false(self):
         mesh = self.start(mesh_overcommit=True)
         self.frame()
-        self.assertFalse(mesh['AllowOverCommitMesh'])
-        self.change(**{'Test mesh budget': True})
-        self.frame()
         self.assertTrue(mesh['AllowOverCommitMesh'])
-        self.change(**{'Allow mesh overcommit (experimental)': False})
+        self.assertEqual(mesh['MeshStreamingBudgetSize'], 128 * MIB)
+        self.change(**{'Allow mesh overcommit (NPC models)': False})
         self.frame()
         self.assertFalse(mesh['AllowOverCommitMesh'])
-        self.assertEqual(mesh['MeshStreamingBudgetSize'], 256 * MIB)
+        self.assertEqual(mesh['MeshStreamingBudgetSize'], 128 * MIB)
 
     def test_overcommit_already_true_is_left_true(self):
         mesh = self.start(mesh_test=True, mesh_overcommit=True)
@@ -358,7 +365,7 @@ class ScriptTests(unittest.TestCase):
         self.change(**{'Test mesh budget': False})
         self.frame()
         self.assertEqual(mesh['MeshStreamingBudgetSize'], 256 * MIB)
-        self.assertFalse(mesh['AllowOverCommitMesh'])
+        self.assertTrue(mesh['AllowOverCommitMesh'])  # independent of the budget test
         self.g.failed_calls['set_MeshStreamingBudgetSize'] = False
         self.frame()
         self.assertEqual(mesh['MeshStreamingBudgetSize'], 128 * MIB)
@@ -372,7 +379,7 @@ class ScriptTests(unittest.TestCase):
         self.change(**{'Test mesh budget': True})
         self.frame()
         budget = self.report()
-        self.change(**{'Allow mesh overcommit (experimental)': True})
+        self.change(**{'Allow mesh overcommit (NPC models)': True})
         self.frame()
         overcommit = self.report()
         self.assertEqual(self.g.files['OnimushaTextureReport-textures-only.txt'], baseline)
@@ -484,7 +491,7 @@ class ScriptTests(unittest.TestCase):
                 if action == 'reset':
                     self.g.reset()
                 else:
-                    label = 'Enabled' if action == 'disable' else 'Release unused textures (experimental)'
+                    label = 'Enabled' if action == 'disable' else 'Release unused textures'
                     self.change(**{label: False})
                     self.frame()
                 self.assertFalse(self.g.state[SM]['ExpirationEnable'])
@@ -509,6 +516,26 @@ class ScriptTests(unittest.TestCase):
         self.frame()
         self.report()
         self.assertIn('OnimushaTextureReport-textures-only-auto-budget-texture-release.txt', list(self.g.files.keys()))
+
+    def test_shipped_defaults(self):
+        mesh = self.start_defaults()
+        self.frame()
+        self.assertTrue(mesh['AllowOverCommitMesh'])
+        self.assertTrue(mesh['AllowOverCommitMeshlet'])
+        self.assertEqual(mesh['MeshStreamingBudgetSize'], 128 * MIB)
+        self.assertTrue(self.g.state[SM]['ExpirationEnable'])
+        self.assertEqual(self.g.state[SM]['VramBudgetLimitResolution'], 3)
+        self.vram(4600)
+        self.run_seconds(60)
+        self.assertEqual(self.budget(), 1832)  # raised to the cap (3368 - 1536 MiB); automatic budget stays off
+        self.assertEqual(self.g.extra_reads, 0)  # extra counters stay off
+        text = self.report()
+        self.assertIn('automatic budget: false', text)
+        self.assertIn('OnimushaTextureReport-mesh-overcommit-meshlet-overcommit-texture-release.txt', list(self.g.files.keys()))
+        self.g.reset()
+        self.assertFalse(mesh['AllowOverCommitMesh'])
+        self.assertFalse(mesh['AllowOverCommitMeshlet'])
+        self.assertFalse(self.g.state[SM]['ExpirationEnable'])
 
 
 if __name__ == '__main__':
