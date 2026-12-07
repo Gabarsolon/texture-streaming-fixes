@@ -1,4 +1,4 @@
--- Onimusha: Way of the Sword - texture budget fix 0.4.0
+-- Onimusha: Way of the Sword - texture budget fix 0.4.1
 --
 -- Two settings of the game's texture streamer (via.render.StreamingManager) are held:
 --
@@ -14,16 +14,17 @@
 --    fell during long sessions on a 4 GB card.
 --  * Mesh overcommit and meshlet overcommit: let model and geometry streaming go over their
 --    budget, which fixed NPC models and pagoda/world geometry on a 4 GB card.
--- Off by default: automatic texture budget (while the renderer uses more than your VRAM plus
--- an allowance, the texture budget is lowered in steps and raised again when there is room),
--- mesh budget test, extra report counters.
+--  * Automatic texture budget: while the renderer uses more than your VRAM plus an
+--    allowance, the texture budget is lowered in steps, and raised again when there is room.
+--    It reduced frame rate dips on a 4 GB card.
+-- Off by default: mesh budget test, extra report counters.
 -- Only values still owned by this script are restored when an option is switched off.
 --
 -- Panel: REFramework menu (Insert) -> "Texture budget fix".
 -- Settings: reframework/data/OnimushaTextureFix.json
 -- Report:   reframework/data/OnimushaTextureReport.txt
 
-local VERSION = "0.4.0"
+local VERSION = "0.4.1"
 local CONFIG = "OnimushaTextureFix.json"
 local REPORT = "OnimushaTextureReport.txt"
 local MIB = 1048576
@@ -42,7 +43,7 @@ local RENDERER = "via.render.Renderer"
 local cfg = {
     enabled = true, floor_mb = 2048, exact = false, res_fix = true, res_max = 3,
     mesh_test = false, mesh_floor_mb = 256, mesh_overcommit = true,
-    meshlet_overcommit = true, auto_budget = false, auto_over_mb = 600,
+    meshlet_overcommit = true, auto_budget = true, auto_over_mb = 600,
     release_textures = true, extra_counters = false,
 }
 do
@@ -370,9 +371,11 @@ local function hold_budget(now)
     end
     local exact = cfg.exact
     if cfg.auto_budget then
-        -- The configured minimum (after the reserve) is also the most the automatic limit allows.
+        -- The most the automatic limit allows: the configured minimum (after the reserve), or the
+        -- game's own budget when that is higher, so nothing is lowered while there is room.
         local ceiling = math.floor(cfg.floor_mb) * MIB
         if total and total > 0 then ceiling = math.min(ceiling, math.max(total - RESERVE_MIB * MIB, AUTO_MIN_MIB * MIB)) end
+        if budget.game and budget.game > ceiling then ceiling = budget.game end
         local limit = auto_limit(now, cur, ceiling)
         if limit then want, exact = limit, true end
     else
@@ -481,9 +484,9 @@ re.on_draw_ui(function()
         imgui.text("Testing only. Leave off.")
         imgui.separator()
 
-        local ca, av = imgui.checkbox("Automatic texture budget (experimental)", cfg.auto_budget)
+        local ca, av = imgui.checkbox("Automatic texture budget", cfg.auto_budget)
         if ca then cfg.auto_budget = av; save() end
-        imgui.text("Try if FPS drops the longer you play. Textures may get less sharp.")
+        imgui.text("Reduces FPS dips when VRAM is full. Textures may get less sharp.")
         imgui.text("Allowed use above your VRAM (MiB)")
         local cv, ov = imgui.slider_int("##autoover", cfg.auto_over_mb, 0, 2048)
         if cv then cfg.auto_over_mb = ov; save() end

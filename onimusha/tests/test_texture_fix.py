@@ -122,7 +122,7 @@ class ScriptTests(unittest.TestCase):
 
     def start(self, **config):
         # Most tests start from everything off; test_shipped_defaults checks the real defaults.
-        base = dict(mesh_overcommit=False, meshlet_overcommit=False, release_textures=False)
+        base = dict(mesh_overcommit=False, meshlet_overcommit=False, release_textures=False, auto_budget=False)
         base.update(config)
         return self.start_raw(**base)
 
@@ -452,7 +452,7 @@ class ScriptTests(unittest.TestCase):
         self.start(floor_mb=1500, auto_budget=True)
         self.vram(4600)
         self.run_seconds(40)
-        self.change(**{'Automatic texture budget (experimental)': False})
+        self.change(**{'Automatic texture budget': False})
         self.run_seconds(1)
         self.assertEqual(self.budget(), 1500)
 
@@ -527,15 +527,31 @@ class ScriptTests(unittest.TestCase):
         self.assertEqual(self.g.state[SM]['VramBudgetLimitResolution'], 3)
         self.vram(4600)
         self.run_seconds(60)
-        self.assertEqual(self.budget(), 1832)  # raised to the cap (3368 - 1536 MiB); automatic budget stays off
+        self.assertEqual(self.budget(), 768)  # automatic budget is on and steps down to its minimum
         self.assertEqual(self.g.extra_reads, 0)  # extra counters stay off
         text = self.report()
-        self.assertIn('automatic budget: false', text)
-        self.assertIn('OnimushaTextureReport-mesh-overcommit-meshlet-overcommit-texture-release.txt', list(self.g.files.keys()))
+        self.assertIn('automatic budget: true', text)
+        self.assertIn('OnimushaTextureReport-mesh-overcommit-meshlet-overcommit-auto-budget-texture-release.txt', list(self.g.files.keys()))
         self.g.reset()
         self.assertFalse(mesh['AllowOverCommitMesh'])
         self.assertFalse(mesh['AllowOverCommitMeshlet'])
         self.assertFalse(self.g.state[SM]['ExpirationEnable'])
+        self.assertEqual(self.budget(), 100)
+
+    def test_auto_budget_keeps_a_higher_game_budget_while_there_is_room(self):
+        self.start(auto_budget=True)
+        renderer = self.g.state['via.render.Renderer']
+        renderer['VramSize64'], renderer['UsedVramSize64'] = 8000 * MIB, 5000 * MIB
+        self.g.state[SM]['UsableVRAMSize'] = 3000 * MIB
+        self.run_seconds(60)
+        self.assertEqual(self.budget(), 3000)
+        self.assertEqual([v for v in self.g.writes.values() if v['method'] == 'set_UsableVRAMSize'], [])
+        renderer['UsedVramSize64'] = 9000 * MIB
+        self.run_seconds(11)
+        self.assertEqual(self.budget(), 3000 - 3 * 128)  # checks at 61, 66 and 71 s
+        renderer['UsedVramSize64'] = 5000 * MIB
+        self.run_seconds(30)
+        self.assertEqual(self.budget(), 3000)
 
 
 if __name__ == '__main__':

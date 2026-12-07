@@ -1,6 +1,6 @@
 # Onimusha: Way of the Sword texture budget fix
 
-A REFramework script for low-VRAM graphics cards. It fixes blurry textures, broken NPC models and world geometry, and a frame rate that falls the longer you play. Status: **0.4.0. One user tested it on an RTX 2050 Laptop 4 GB (game 01.000.001). Testing is limited: see "Tested on".**
+A REFramework script for low-VRAM graphics cards. It fixes blurry textures, broken NPC models and world geometry, and a frame rate that falls the longer you play. Status: **0.4.1. One user tested its predecessor on an RTX 2050 Laptop 4 GB (game 01.000.001). Testing is limited: see "Tested on".**
 
 ## What it fixes
 
@@ -29,12 +29,12 @@ The two columns were read at different moments of one test session, so the numbe
 | Release unused textures | **on** | |
 | Allow mesh overcommit (NPC models) | **on** | |
 | Allow meshlet overcommit (pagoda, world geometry) | **on** | |
+| Automatic texture budget, allowance 600 MiB | **on** | new default in 0.4.1 |
 | Minimum texture budget | 2048 MiB | capped, see below |
-| Automatic texture budget | off | |
 | Test mesh budget | off | did nothing in any report |
 | Record extra counters | off | |
 
-Existing settings in `OnimushaTextureFix.json` are kept; only options that file does not have get the new defaults. Mesh overcommit used to apply only while *Test mesh budget* was on. It no longer depends on it.
+Existing settings in `OnimushaTextureFix.json` are kept; only options that file does not have get the new defaults. **If you changed any option in 0.4.0, the file holds Automatic texture budget as off: tick it yourself.** Mesh overcommit used to apply only while *Test mesh budget* was on. It no longer depends on it.
 
 ## Install
 
@@ -51,10 +51,10 @@ Close the game before replacing an existing script. Keep only one copy. If you u
 - **Enabled.** Turns the whole script on or off.
 - **Fix blurry textures (limit).** On by default.
 - **Highest resolution limit allowed.** Default 3. Lower is sharper and uses more VRAM.
-- **Minimum texture budget (MiB).** The budget is raised to this value if the game's own is lower, but never closer than 1536 MiB to the VRAM the renderer reports. With *Automatic texture budget* on it is the highest budget allowed.
+- **Minimum texture budget (MiB).** The budget is raised to this value if the game's own is lower, but never closer than 1536 MiB to the VRAM the renderer reports. With *Automatic texture budget* on, the budget can go below this while VRAM is over.
 - **Set exactly (can lower).** For testing only; at a small value everything turns blurry.
 - **Release unused textures.** Sets `StreamingManager.ExpirationEnable` to true. Switching it off restores the game's value. Some users may see textures load in again more often; none was seen in testing.
-- **Automatic texture budget (experimental).** Every 5 seconds it compares the renderer's use with your VRAM plus an allowance (default 600 MiB). Above it, the texture budget goes down 128 MiB, to no less than 768 MiB. When use is 256 MiB or more under the allowance, it goes back up, to no more than the minimum texture budget. Textures may get less sharp. It is off by default because release did most of the work in the test, and this option can make textures blurrier. See "Tested on".
+- **Automatic texture budget.** Every 5 seconds it compares the renderer's use with your VRAM plus an allowance (default 600 MiB). Above it, the texture budget goes down 128 MiB, to no less than 768 MiB. When use is 256 MiB or more under the allowance, it goes back up, to the minimum texture budget or the game's own budget, whichever is higher. Textures may get less sharp. A lower allowance acts earlier; a higher one keeps textures sharper and may allow more dips. 600 is an estimate, not a tuned value.
 - **Record extra counters (experimental).** Adds the game's own available-VRAM figures, shadow map budget and use, and script engine counters to reports. Untick it if the game closes.
 
 ### NPC models and geometry
@@ -95,10 +95,21 @@ Reports include the game's own values, the script's write status, streaming coun
 
 The 75 minute session also included missions and boss fights. In it the automatic budget moved between 768 and 1500 MiB. In the 16 minute run with release on, the user noticed more stutter, which the recorded longest-frame times do not show.
 
-**The shipped defaults (release on, automatic budget off) were not run as such.** The long session had automatic budget on, and the 16 minute run had it on but never lowered the budget.
+A later session of about an hour compared the release option with and without the automatic budget:
+
+| Release on | Automatic budget off (last 30 minutes) | Automatic budget on (last 7 minutes) |
+|---|---|---|
+| Average frame rate | 45 | 44 |
+| 10 second samples under 40 | 23 of 180 | 2 of 44 |
+| Most texture memory | 1353 MiB | 874 MiB |
+| Most use above VRAM | 1135 MiB | 763 MiB |
+
+The user found the dips in combat much better with it on. The two parts were not the same fights, and the second is short.
+
+The 0.4.1 defaults match the options of the 75 minute session. **0.4.1 itself has not been played.** Its one code change, not lowering a higher budget of the game's own while there is room, was checked with mock tests only.
 
 **Simulated 4 GB.** RTX 5060 Laptop 8 GB made to report 4 GB by changing what DXGI reports, game 1.0.1.0 for the texture test (0.2.0) and an unrecorded version for the pagoda test, REFramework nightly. That takes no memory away, so it says nothing about stutter or crashes on a real small card.
 
-**Offline.** 34 Lua 5.4 mock tests with mocked game calls. They do not prove native safety or gameplay behavior. The method signatures were checked against the game's own type table.
+**Offline.** 35 Lua 5.4 mock tests with mocked game calls. They do not prove native safety or gameplay behavior. The method signatures were checked against the game's own type table.
 
 Run the mock checks with Python and `lupa`: `python -m unittest discover -s onimusha/tests -v` from the repository root.

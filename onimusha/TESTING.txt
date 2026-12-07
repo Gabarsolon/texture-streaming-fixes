@@ -1,9 +1,11 @@
-Onimusha Texture Budget Fix 0.4.0
+Onimusha Texture Budget Fix 0.4.1
 
 WHAT IS ON BY DEFAULT
 Fix blurry textures (limit 3), Release unused textures, Allow mesh overcommit,
-Allow meshlet overcommit. Automatic texture budget, Test mesh budget and Record
-extra counters are off. See README.md.
+Allow meshlet overcommit, Automatic texture budget (new in 0.4.1). Test mesh
+budget and Record extra counters are off. If you changed any option in 0.4.0,
+your settings file still has Automatic texture budget off: tick it. See
+README.md.
 
 INSTALL
 Close the game. Replace reframework/autorun/onimusha_texture_fix.lua with the
